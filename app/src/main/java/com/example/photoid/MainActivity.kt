@@ -85,7 +85,7 @@ suspend fun replaceBackground(bmp: Bitmap): Bitmap {
         buf.rewind()
         val mw = mask.width
         val mh = mask.height
-        val conf = FloatArray(mw * mh) { buf.get() }
+        val conf = FloatArray(mw * mh) { buf.getFloat() }
         for (y in 0 until h) for (x in 0 until w) {
             val a = conf[(y * mh / h) * mw + (x * mw / w)].coerceIn(0f, 1f)
             val p = px[y * w + x]
