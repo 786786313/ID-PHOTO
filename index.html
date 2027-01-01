@@ -41,7 +41,7 @@ button:active{opacity:.75}
 <body>
 <div class="app" id="homePage">
   <div class="top-buttons">
-    <button class="next-btn" onclick="openEdit()">Next →</button>
+    <button class="next-btn" onclick="nextStep()">Next →</button>
     <button class="upload-btn" onclick="fileInput.click()">Upload Image</button>
   </div>
   <div class="workspace"><div class="crop-box" id="cropBox"><img id="photo" alt="Photo"></div></div>
@@ -79,7 +79,7 @@ const $ = id => document.getElementById(id);
 const homePage=$("homePage"), editPage=$("editPage"), cropBox=$("cropBox"), photo=$("photo"),
       fileInput=$("fileInput"), previewImage=$("previewImage"), panel=$("adjustPanel");
 const sliders=["brightness","contrast","saturation"].map($);
-let imageLoaded=false, mirrored=false, cropCanvas=null;
+let imageLoaded=false, nextMode=false, mirrored=false, cropCanvas=null;
 let scale=1, baseScale=1, posX=0, posY=0, start=null;
 const pointers=new Map();
 
@@ -91,7 +91,7 @@ fileInput.addEventListener("change", function(){
   reader.readAsDataURL(file);
   this.value="";
 });
-photo.onload=()=>{ imageLoaded=true; mirrored=false; pointers.clear(); fitImage(); };
+photo.onload=()=>{ imageLoaded=true; nextMode=false; mirrored=false; pointers.clear(); fitImage(); };
 
 function fitImage(){
   scale=baseScale=Math.max(cropBox.clientWidth/photo.naturalWidth, cropBox.clientHeight/photo.naturalHeight);
@@ -109,6 +109,7 @@ function updateImage(){
     transform:mirrored?"scaleX(-1)":"none"});
 }
 function needImage(){ if(!imageLoaded) alert("Please upload an image first."); return !imageLoaded; }
+function nextStep(){ if(!needImage()) nextMode=true; }
 function mirrorPhoto(){ if(needImage()) return; mirrored=!mirrored; updateImage(); }
 
 /* drag + pinch zoom */
@@ -118,7 +119,7 @@ function anchor(){
   if(p.length===2) start={dist:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y),scale};
 }
 cropBox.addEventListener("pointerdown",e=>{
-  if(!imageLoaded) return;
+  if(!imageLoaded||!nextMode) return;
   cropBox.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   anchor();
