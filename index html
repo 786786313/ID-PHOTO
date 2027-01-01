@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Photo ID Maker</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+:root{--box-h:min(46dvh, calc(100dvh - 320px), calc((100vw - 40px) * 36 / 26))}
+html,body{width:100%;height:100%;overflow:hidden;font-family:Arial,sans-serif;background:#f1f3f6}
+button{border:none;cursor:pointer;font-weight:bold;font-family:Arial,sans-serif;touch-action:manipulation}
+button:active{opacity:.75}
+.app{width:100%;height:100dvh;display:flex;flex-direction:column;padding:10px 10px 28px;gap:10px}
+#editPage{display:none}
+.top-buttons,.bottom-buttons{display:flex;gap:12px}
+.top-buttons button,.bottom-buttons button{flex:1;height:46px;border-radius:9px;font-size:15px;color:#fff;background:#555e6c}
+.top-buttons .next-btn{background:#1677e8}
+.top-buttons .upload-btn{background:#16a36a}
+.workspace{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
+/* دونوں صفحوں کے باکس کا سائز یہاں سے */
+.crop-box,.edit-image-box{height:var(--box-h);aspect-ratio:26/36;background:#fff;border:2px solid #333;overflow:hidden;position:relative;flex-shrink:0}
+.crop-box{touch-action:none}
+#photo{position:absolute;display:none;max-width:none;pointer-events:none;user-select:none}
+#previewImage{width:100%;height:100%;display:block}
+#fileInput{display:none}
+.header{height:46px;display:flex;align-items:center;justify-content:space-between;flex-shrink:0}
+.header button{width:44px;height:44px;border-radius:9px;background:#fff;color:#222;font-size:25px}
+.header h2{font-size:21px}
+.header .save-btn{color:#16a36a}
+.adjust-panel{display:none;background:#fff;padding:10px;border-radius:10px;flex-shrink:0}
+.adjust-row{display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:12px;font-weight:bold}
+.adjust-row label{width:85px}
+.adjust-row input{flex:1;min-width:0;accent-color:#1677e8}
+.adjust-row span{width:35px;text-align:right}
+.reset-btn{display:block;margin-left:auto;background:#e9eef5;padding:6px 10px;border-radius:6px;font-size:11px}
+.tools{display:flex;gap:5px;flex-shrink:0}
+.tool{flex:1;min-width:0;height:44px;border-radius:7px;background:#fff;color:#333;font-size:10px}
+.tool.active{background:#1677e8;color:#fff}
+</style>
+</head>
+<body>
+<div class="app" id="homePage">
+  <div class="top-buttons">
+    <button class="next-btn" onclick="openEdit()">Next →</button>
+    <button class="upload-btn" onclick="fileInput.click()">Upload Image</button>
+  </div>
+  <div class="workspace"><div class="crop-box" id="cropBox"><img id="photo" alt="Photo"></div></div>
+  <div class="bottom-buttons">
+    <button onclick="mirrorPhoto()">Mirror</button>
+    <button onclick="openEdit()">Edit</button>
+  </div>
+</div>
+<input type="file" id="fileInput" accept="image/*">
+
+<div class="app" id="editPage">
+  <div class="header">
+    <button onclick="goBack()" aria-label="Back">↶</button>
+    <h2>Edit</h2>
+    <button class="save-btn" onclick="saveImage()" aria-label="Save">↓</button>
+  </div>
+  <div class="workspace"><div class="edit-image-box"><img id="previewImage" alt="Edited Photo"></div></div>
+  <div class="adjust-panel" id="adjustPanel">
+    <div class="adjust-row"><label>Brightness</label><input type="range" id="brightness" min="0" max="200" value="100"><span id="brightnessValue">100</span></div>
+    <div class="adjust-row"><label>Contrast</label><input type="range" id="contrast" min="0" max="200" value="100"><span id="contrastValue">100</span></div>
+    <div class="adjust-row"><label>Saturation</label><input type="range" id="saturation" min="0" max="200" value="100"><span id="saturationValue">100</span></div>
+    <button class="reset-btn" onclick="resetAdjust()">Reset</button>
+  </div>
+  <div class="tools">
+    <button class="tool" onclick="selectTool('adjust',this)">Adjust</button>
+    <button class="tool" onclick="selectTool('Background',this)">Background</button>
+    <button class="tool" onclick="selectTool('Clothes',this)">Clothes</button>
+    <button class="tool" onclick="selectTool('Enhance',this)">Enhance</button>
+    <button class="tool" onclick="selectTool('Frame',this)">Frame</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const homePage=$("homePage"), editPage=$("editPage"), cropBox=$("cropBox"), photo=$("photo"),
+      fileInput=$("fileInput"), previewImage=$("previewImage"), panel=$("adjustPanel");
+const sliders=["brightness","contrast","saturation"].map($);
+let imageLoaded=false, mirrored=false, cropCanvas=null;
+let scale=1, baseScale=1, posX=0, posY=0, start=null;
+const pointers=new Map();
+
+fileInput.addEventListener("change", function(){
+  const file=this.files[0];
+  if(!file) return;
+  const reader=new FileReader();
+  reader.onload=()=>{ photo.src=reader.result; };
+  reader.readAsDataURL(file);
+  this.value="";
+});
+photo.onload=()=>{ imageLoaded=true; mirrored=false; pointers.clear(); fitImage(); };
+
+function fitImage(){
+  scale=baseScale=Math.max(cropBox.clientWidth/photo.naturalWidth, cropBox.clientHeight/photo.naturalHeight);
+  posX=posY=0;
+  photo.style.display="block";
+  updateImage();
+}
+function rect(){
+  const w=photo.naturalWidth*scale, h=photo.naturalHeight*scale;
+  return {w, h, left:(cropBox.clientWidth-w)/2+posX, top:(cropBox.clientHeight-h)/2+posY};
+}
+function updateImage(){
+  const r=rect();
+  Object.assign(photo.style,{width:r.w+"px",height:r.h+"px",left:r.left+"px",top:r.top+"px",
+    transform:mirrored?"scaleX(-1)":"none"});
+}
+function needImage(){ if(!imageLoaded) alert("Please upload an image first."); return !imageLoaded; }
+function mirrorPhoto(){ if(needImage()) return; mirrored=!mirrored; updateImage(); }
+
+/* drag + pinch zoom */
+function anchor(){
+  const p=[...pointers.values()];
+  if(p.length===1) start={x:p[0].x,y:p[0].y,posX,posY};
+  if(p.length===2) start={dist:Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y),scale};
+}
+cropBox.addEventListener("pointerdown",e=>{
+  if(!imageLoaded) return;
+  cropBox.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  anchor();
+});
+cropBox.addEventListener("pointermove",e=>{
+  if(!pointers.has(e.pointerId)) return;
+  pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  const p=[...pointers.values()];
+  if(p.length===1){ posX=start.posX+p[0].x-start.x; posY=start.posY+p[0].y-start.y; }
+  if(p.length===2 && start.dist>0){
+    const d=Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y);
+    scale=Math.max(baseScale*.5,Math.min(start.scale*d/start.dist,baseScale*10));
+  }
+  updateImage();
+});
+["pointerup","pointercancel"].forEach(t=>cropBox.addEventListener(t,e=>{ pointers.delete(e.pointerId); anchor(); }));
+
+function createCrop(){
+  const c=document.createElement("canvas");
+  c.width=780; c.height=1080;
+  const x=c.getContext("2d"), f=c.width/cropBox.clientWidth, r=rect();
+  x.fillStyle="#fff"; x.fillRect(0,0,c.width,c.height);
+  if(mirrored){ const mid=(r.left+r.w/2)*f; x.translate(2*mid,0); x.scale(-1,1); }
+  x.drawImage(photo,r.left*f,r.top*f,r.w*f,r.h*f);
+  return c;
+}
+function openEdit(){
+  if(needImage()) return;
+  cropCanvas=createCrop();
+  previewImage.src=cropCanvas.toDataURL("image/jpeg",.95);
+  resetAdjust();
+  document.querySelectorAll(".tool").forEach(b=>b.classList.remove("active"));
+  panel.style.display="none";
+  homePage.style.display="none"; editPage.style.display="flex";
+}
+function goBack(){ editPage.style.display="none"; homePage.style.display="flex"; }
+function selectTool(tool,button){
+  document.querySelectorAll(".tool").forEach(b=>b.classList.remove("active"));
+  button.classList.add("active");
+  panel.style.display=tool==="adjust"?"block":"none";
+  if(tool!=="adjust") alert(tool+" feature will be added next.");
+}
+function filterText(){
+  const [b,c,s]=sliders.map(i=>i.value);
+  return `brightness(${b}%) contrast(${c}%) saturate(${s}%)`;
+}
+function applyAdjust(){
+  previewImage.style.filter=filterText();
+  sliders.forEach(i=>$(i.id+"Value").textContent=i.value);
+}
+sliders.forEach(i=>i.addEventListener("input",applyAdjust));
+function resetAdjust(){ sliders.forEach(i=>i.value=100); applyAdjust(); }
+function saveImage(){
+  const c=document.createElement("canvas");
+  c.width=cropCanvas.width; c.height=cropCanvas.height;
+  const x=c.getContext("2d");
+  x.filter=filterText(); x.drawImage(cropCanvas,0,0);
+  const data=c.toDataURL("image/jpeg",.95);
+  if(window.Android){ Android.saveImage(data); return; }
+  const a=document.createElement("a");
+  a.href=data; a.download="Photo-ID.jpg"; a.click();
+}
+</script>
+</body>
+</html>
