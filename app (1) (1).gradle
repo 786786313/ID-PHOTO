@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.photoid.maker'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.photoid.maker'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+}
+
+dependencies {
+    implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
+}
