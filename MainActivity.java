@@ -4,6 +4,12 @@ import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
 import ai.onnxruntime.*;
+import android.graphics.Matrix;
+import android.graphics.PointF;
+import com.google.android.gms.tasks.Tasks;
+import com.google.mlkit.vision.face.*;
+import java.io.File;
+import java.io.FileOutputStream;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Rect;
@@ -145,6 +151,7 @@ public class MainActivity extends Activity {
                 byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
                 Bitmap source = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
                 Bitmap result = upscale(Bitmap.createScaledBitmap(source, 520, 680, true));
+                restoreFace(source, result);
                 ByteArrayOutputStream jpg = new ByteArrayOutputStream();
                 result.compress(Bitmap.CompressFormat.JPEG, 95, jpg);
                 out = "data:image/jpeg;base64," + Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP);
@@ -154,6 +161,63 @@ public class MainActivity extends Activity {
             final String data = out;
             runOnUiThread(() -> web.evaluateJavascript("enhanceDone(" + id + ",'" + data + "')", null));
         });
+    }
+
+    // GFPGAN: چہرہ سیدھا کاٹ کر بہتر کرتا ہے اور واپس لگاتا ہے
+    private void restoreFace(Bitmap source, Bitmap target) throws Exception {
+        FaceDetector detector = FaceDetection.getClient(new FaceDetectorOptions.Builder()
+                .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL).build());
+        java.util.List<Face> faces = Tasks.await(detector.process(InputImage.fromBitmap(source, 0)));
+        detector.close();
+        if (faces.isEmpty() || faces.get(0).getLandmark(FaceLandmark.LEFT_EYE) == null
+                || faces.get(0).getLandmark(FaceLandmark.RIGHT_EYE) == null) {
+            runOnUiThread(() -> Toast.makeText(this, "Face not found", Toast.LENGTH_SHORT).show());
+            return;
+        }
+        PointF a = faces.get(0).getLandmark(FaceLandmark.LEFT_EYE).getPosition();
+        PointF b = faces.get(0).getLandmark(FaceLandmark.RIGHT_EYE).getPosition();
+        if (a.x > b.x) { PointF t = a; a = b; b = t; }
+        Matrix align = new Matrix();
+        align.setPolyToPoly(new float[]{a.x, a.y, b.x, b.y}, 0,
+                new float[]{192.98f, 239.95f, 318.90f, 240.19f}, 0, 2);
+        int size = 512, n = size * size;
+        Bitmap face = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        new Canvas(face).drawBitmap(source, align, paint);
+        int[] px = new int[n];
+        face.getPixels(px, 0, size, 0, 0, size, size);
+        float[] data = new float[3 * n];
+        for (int i = 0; i < n; i++)
+            for (int c = 0; c < 3; c++)
+                data[c * n + i] = ((px[i] >> (16 - 8 * c)) & 255) / 127.5f - 1f;
+
+        File model = new File(getFilesDir(), "gfpgan.onnx");
+        if (model.length() != 170362246L) {
+            try (InputStream in = getAssets().open("gfpgan.onnx"); FileOutputStream out = new FileOutputStream(model)) {
+                byte[] buffer = new byte[65536];
+                for (int k; (k = in.read(buffer)) > 0; ) out.write(buffer, 0, k);
+            }
+        }
+        OrtEnvironment env = OrtEnvironment.getEnvironment();
+        try (OrtSession gfpgan = env.createSession(model.getAbsolutePath(), new OrtSession.SessionOptions());
+             OnnxTensor tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), new long[]{1, 3, size, size});
+             OrtSession.Result res = gfpgan.run(Collections.singletonMap("input", tensor))) {
+            FloatBuffer f = ((OnnxTensor) res.get(0)).getFloatBuffer();
+            for (int i = 0; i < n; i++) {
+                int x = i % size, y = i / size;
+                int edge = Math.min(Math.min(x, y), Math.min(size - 1 - x, size - 1 - y));
+                int color = Math.min(255, edge * 4) << 24;
+                for (int c = 0; c < 3; c++) {
+                    int v = (int) (Math.max(0f, Math.min(1f, (f.get(c * n + i) + 1f) / 2f)) * 255);
+                    color |= v << (16 - 8 * c);
+                }
+                px[i] = color;
+            }
+        }
+        Matrix back = new Matrix();
+        align.invert(back);
+        back.postScale((float) target.getWidth() / source.getWidth(), (float) target.getHeight() / source.getHeight());
+        new Canvas(target).drawBitmap(Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888), back, paint);
     }
 
     private Bitmap upscale(Bitmap in) throws Exception {
