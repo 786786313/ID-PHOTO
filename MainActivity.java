@@ -3,6 +3,13 @@ package com.photoid.maker;
 import android.app.Activity;
 import android.content.ContentValues;
 import android.content.Intent;
+import ai.onnxruntime.*;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import java.io.InputStream;
+import java.nio.FloatBuffer;
+import java.util.Collections;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import com.google.mlkit.vision.common.InputImage;
@@ -126,6 +133,75 @@ public class MainActivity extends Activity {
 
     private void sendResult(int id, String png) {
         runOnUiThread(() -> web.evaluateJavascript("bgDone(" + id + ",'" + png + "')", null));
+    }
+
+    private OrtSession session;
+
+    @JavascriptInterface
+    public void enhance(String dataUrl, int id) {
+        worker.execute(() -> {
+            String out = "";
+            try {
+                byte[] bytes = Base64.decode(dataUrl.substring(dataUrl.indexOf(',') + 1), Base64.DEFAULT);
+                Bitmap source = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                Bitmap result = upscale(Bitmap.createScaledBitmap(source, 520, 680, true));
+                ByteArrayOutputStream jpg = new ByteArrayOutputStream();
+                result.compress(Bitmap.CompressFormat.JPEG, 95, jpg);
+                out = "data:image/jpeg;base64," + Base64.encodeToString(jpg.toByteArray(), Base64.NO_WRAP);
+            } catch (Throwable e) {
+                android.util.Log.e("PhotoID", "enhance", e);
+            }
+            final String data = out;
+            runOnUiThread(() -> web.evaluateJavascript("enhanceDone(" + id + ",'" + data + "')", null));
+        });
+    }
+
+    private Bitmap upscale(Bitmap in) throws Exception {
+        OrtEnvironment env = OrtEnvironment.getEnvironment();
+        if (session == null) {
+            try (InputStream stream = getAssets().open("realesrgan.onnx")) {
+                ByteArrayOutputStream model = new ByteArrayOutputStream();
+                byte[] buffer = new byte[65536];
+                for (int n; (n = stream.read(buffer)) > 0; ) model.write(buffer, 0, n);
+                session = env.createSession(model.toByteArray(), new OrtSession.SessionOptions());
+            }
+        }
+        int w = in.getWidth(), h = in.getHeight(), core = 128, pad = 8;
+        Bitmap out = Bitmap.createBitmap(w * 3, h * 3, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        for (int y = 0; y < h; y += core) {
+            for (int x = 0; x < w; x += core) {
+                int cw = Math.min(core, w - x), ch = Math.min(core, h - y);
+                int x0 = Math.max(0, x - pad), y0 = Math.max(0, y - pad);
+                int tw = Math.min(w, x + cw + pad) - x0, th = Math.min(h, y + ch + pad) - y0;
+                int[] px = new int[tw * th];
+                in.getPixels(px, 0, tw, x0, y0, tw, th);
+                float[] data = new float[3 * px.length];
+                for (int i = 0; i < px.length; i++)
+                    for (int c = 0; c < 3; c++)
+                        data[c * px.length + i] = ((px[i] >> (16 - 8 * c)) & 255) / 255f;
+                try (OnnxTensor tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), new long[]{1, 3, th, tw});
+                     OrtSession.Result res = session.run(Collections.singletonMap("input", tensor))) {
+                    FloatBuffer f = ((OnnxTensor) res.get(0)).getFloatBuffer();
+                    int bw = tw * 4, area = bw * th * 4;
+                    int[] big = new int[area];
+                    for (int i = 0; i < area; i++) {
+                        int color = 0xFF000000;
+                        for (int c = 0; c < 3; c++) {
+                            int v = (int) (Math.max(0f, Math.min(1f, f.get(c * area + i))) * 255);
+                            color |= v << (16 - 8 * c);
+                        }
+                        big[i] = color;
+                    }
+                    Bitmap tile = Bitmap.createBitmap(big, bw, th * 4, Bitmap.Config.ARGB_8888);
+                    int left = (x - x0) * 4, top = (y - y0) * 4;
+                    canvas.drawBitmap(tile, new Rect(left, top, left + cw * 4, top + ch * 4),
+                            new Rect(x * 3, y * 3, (x + cw) * 3, (y + ch) * 3), paint);
+                }
+            }
+        }
+        return out;
     }
 
     @JavascriptInterface
