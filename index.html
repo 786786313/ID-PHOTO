@@ -6,7 +6,7 @@
 <title>Photo ID Maker</title>
 <style>
 *{margin:0;padding:0;box-sizing:border-box}
-:root{--box-h:min(46dvh, calc(100dvh - 320px), calc((100vw - 40px) * 36 / 26))}
+:root{--box-h:min(46dvh, calc(100dvh - 320px), calc((100vw - 40px) * 34 / 26))}
 html,body{width:100%;height:100%;overflow:hidden;font-family:Arial,sans-serif;background:#f1f3f6}
 button{border:none;cursor:pointer;font-weight:bold;font-family:Arial,sans-serif;touch-action:manipulation}
 button:active{opacity:.75}
@@ -18,10 +18,10 @@ button:active{opacity:.75}
 .top-buttons .upload-btn{background:#16a36a}
 .workspace{flex:1;min-height:0;display:flex;justify-content:center;align-items:center}
 /* دونوں صفحوں کے باکس کا سائز یہاں سے */
-.crop-box,.edit-image-box{height:var(--box-h);aspect-ratio:26/36;background:#fff;border:2px solid #333;overflow:hidden;position:relative;flex-shrink:0}
+.crop-box,.edit-image-box{height:var(--box-h);aspect-ratio:26/34;background:#fff;border:2px solid #333;overflow:hidden;position:relative;flex-shrink:0}
 .crop-box{touch-action:none}
 .crop-box.cut{background:#1e6fd9}
-#loading{display:none;position:absolute;inset:0;align-items:center;justify-content:center;background:rgba(0,0,0,.45);color:#fff;font-weight:bold;z-index:2}
+#enhancing,#loading{display:none;position:absolute;inset:0;align-items:center;justify-content:center;background:rgba(0,0,0,.45);color:#fff;font-weight:bold;z-index:2}
 #photo{position:absolute;display:none;max-width:none;pointer-events:none;user-select:none}
 #previewImage{width:100%;height:100%;display:block}
 #fileInput{display:none}
@@ -75,7 +75,7 @@ button:active{opacity:.75}
     <h2>Edit</h2>
     <button class="save-btn" onclick="saveImage()" aria-label="Save">↓</button>
   </div>
-  <div class="workspace"><div class="edit-image-box"><img id="previewImage" alt="Edited Photo"></div></div>
+  <div class="workspace"><div class="edit-image-box"><img id="previewImage" alt="Edited Photo"><div id="enhancing">Enhancing…</div></div></div>
   <div class="adjust-panel" id="adjustPanel">
     <div class="adjust-row"><label>Brightness</label><input type="range" id="brightness" min="0" max="200" value="100"><span id="brightnessValue">100</span></div>
     <div class="adjust-row"><label>Contrast</label><input type="range" id="contrast" min="0" max="200" value="100"><span id="contrastValue">100</span></div>
@@ -191,7 +191,7 @@ cropBox.addEventListener("pointermove",e=>{
 
 function createCrop(){
   const c=document.createElement("canvas");
-  c.width=780; c.height=1080;
+  c.width=780; c.height=1020;
   const x=c.getContext("2d"), f=c.width/cropBox.clientWidth, r=rect();
   x.fillStyle=cropBox.classList.contains("cut")?"#1e6fd9":"#fff"; x.fillRect(0,0,c.width,c.height);
   if(mirrored){ const mid=(r.left+r.w/2)*f; x.translate(2*mid,0); x.scale(-1,1); }
@@ -200,6 +200,7 @@ function createCrop(){
 }
 function openEdit(){
   if(needImage()||busy) return;
+  ejob++; sharp=false; setWorking(false);
   cropCanvas=createCrop();
   previewImage.src=cropCanvas.toDataURL("image/jpeg",.95);
   resetAdjust();
@@ -208,11 +209,29 @@ function openEdit(){
   homePage.style.display="none"; editPage.style.display="flex";
 }
 function goBack(){ editPage.style.display="none"; homePage.style.display="flex"; }
+let plain=null, sharp=false, ejob=0, working=false;
+function showEdit(c){ cropCanvas=c; previewImage.src=c.toDataURL("image/jpeg",.95); }
+function setWorking(v){ working=v; $("enhancing").style.display=v?"flex":"none"; }
+function enhance(){
+  if(working) return;
+  if(!window.Android){ alert("Enhance works only in the APK."); return; }
+  if(sharp){ sharp=false; showEdit(plain); return; }
+  plain=cropCanvas; setWorking(true);
+  Android.enhance(plain.toDataURL("image/jpeg",.95),++ejob);
+}
+async function enhanceDone(id,data){
+  if(id!==ejob) return;
+  if(!data){ setWorking(false); alert("Enhance failed."); return; }
+  const img=await load(data), c=document.createElement("canvas");
+  c.width=img.width; c.height=img.height; c.getContext("2d").drawImage(img,0,0);
+  sharp=true; showEdit(c); setWorking(false);
+}
 function selectTool(tool,button){
   document.querySelectorAll(".tool").forEach(b=>b.classList.remove("active"));
   button.classList.add("active");
   panel.style.display=tool==="adjust"?"block":"none";
-  if(tool!=="adjust") alert(tool+" feature will be added next.");
+  if(tool==="Enhance") enhance();
+  else if(tool!=="adjust") alert(tool+" feature will be added next.");
 }
 function filterText(){
   const [b,c,s]=sliders.map(i=>i.value);
@@ -225,6 +244,7 @@ function applyAdjust(){
 sliders.forEach(i=>i.addEventListener("input",applyAdjust));
 function resetAdjust(){ sliders.forEach(i=>i.value=100); applyAdjust(); }
 function saveImage(){
+  if(working) return;
   const c=document.createElement("canvas");
   c.width=cropCanvas.width; c.height=cropCanvas.height;
   const x=c.getContext("2d");
