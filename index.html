@@ -49,7 +49,7 @@ button:active{opacity:.75}
 #stage #aiBtn,#stage #bgBtn{position:absolute;right:10px;width:44px;height:44px;border-radius:10px;background:#15161dcc;font-size:16px}
 #aiBtn{bottom:10px}#bgBtn{top:10px}
 .line{display:flex;align-items:center;gap:12px;padding:12px 20px 0;font-size:14px}
-.line span{width:48px}.line input{flex:1;accent-color:#1e90ff}.line b{width:30px;text-align:right}
+.line span{width:64px;white-space:nowrap;padding:4px 0}.line input{flex:1;accent-color:#1e90ff}.line b{width:30px;text-align:right}
 .tabs{display:flex;padding-top:12px}
 .tabs button{flex:1;font-size:13px}
 .tabs button.on{color:#1e90ff}
@@ -95,7 +95,7 @@ button:active{opacity:.75}
   <div class="bar"><button onclick="closeCut()">✕</button><button onclick="cutHelp()">?</button><button onclick="step(-1)">↶</button><button onclick="step(1)">↷</button><button onclick="restore(first)">⟳</button><button onclick="applyCut()">✓</button></div>
   <div id="stage"><canvas id="work"></canvas><div id="ring"></div><button id="bgBtn" onclick="stage.classList.toggle('blue')">▦</button><button id="aiBtn" onclick="restore(auto)">AI</button></div>
   <div class="line"><span>Size</span><input type="range" id="size" min="5" max="100" value="26" oninput="sizeV.textContent=value"><b id="sizeV">26</b></div>
-  <div class="line"><span>Offset</span><input type="range" id="offset" min="0" max="100" value="50" oninput="offsetV.textContent=value"><b id="offsetV">50</b></div>
+  <div class="line"><span id="modeName" onclick="swapSlider()">Offset ◢</span><input type="range" id="offset" min="0" max="100" value="50" oninput="offsetV.textContent=value"><input type="range" id="degree" min="0" max="100" value="20" oninput="offsetV.textContent=value" style="display:none"><b id="offsetV">50</b></div>
   <div class="tabs"><button onclick="pick('lasso',this)">➰<br>Lasso</button><button class="on" onclick="pick('erase',this)">⌫<br>Eraser</button><button onclick="pick('repair',this)">✎<br>Repair</button></div>
 </div>
 <script>
@@ -264,12 +264,20 @@ function point(e){
   Object.assign(ring.style,{display:"block",width:d+"px",height:d+"px",left:x-d/2+"px",top:y-d/2+"px"});
   return {x:(x-view.x)/view.s, y:(y-view.y)/view.s};
 }
+function swapSlider(){
+  const soft=$("degree").style.display==="none";
+  $("degree").style.display=soft?"":"none";
+  $("offset").style.display=soft?"none":"";
+  $("modeName").textContent=soft?"Degree ◢":"Offset ◢";
+  $("offsetV").textContent=$(soft?"degree":"offset").value;
+}
 function brush(){
+  wx.filter="blur("+($("degree").value*$("size").value/view.s/400)+"px)";
   wx.globalCompositeOperation=mode==="repair"?"source-over":"destination-out";
   wx.strokeStyle=wx.fillStyle=mode==="repair"?wx.createPattern(orig,"no-repeat"):"#000";
   wx.lineCap=wx.lineJoin="round"; wx.lineWidth=Number($("size").value)/view.s;
 }
-function line(a,b){ brush(); wx.beginPath(); wx.moveTo(a.x,a.y); wx.lineTo(b.x,b.y); wx.stroke(); }
+function line(a,b){ brush(); wx.beginPath(); wx.moveTo(a.x,a.y); wx.lineTo(b.x,b.y); wx.stroke(); wx.filter="none"; }
 const two=()=>{ const [a,b]=[...fingers.values()]; return {d:Math.hypot(a.x-b.x,a.y-b.y)||1, x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
 stage.addEventListener("pointerdown",e=>{
   if(e.target.tagName==="BUTTON") return;
@@ -295,7 +303,7 @@ stage.addEventListener("pointermove",e=>{
   if(!fingers.delete(e.pointerId)) return;
   ring.style.display="none";
   if(!stroke) return;
-  if(mode==="lasso"){ paint(history[at]); brush(); wx.beginPath(); stroke.forEach(p=>wx.lineTo(p.x,p.y)); wx.fill(); }
+  if(mode==="lasso"){ paint(history[at]); brush(); wx.beginPath(); stroke.forEach(p=>wx.lineTo(p.x,p.y)); wx.fill(); wx.filter="none"; }
   else if(stroke.length===1) line(stroke[0],stroke[0]);
   stroke=null; keepStep();
 }));
