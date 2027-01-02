@@ -38,6 +38,21 @@ button:active{opacity:.75}
 .tools{display:flex;gap:5px;flex-shrink:0}
 .tool{flex:1;min-width:0;height:44px;border-radius:7px;background:#fff;color:#333;font-size:10px}
 .tool.active{background:#1677e8;color:#fff}
+#cutPage{display:none;background:#0d0e14;color:#fff;padding:0 0 12px;gap:0}
+.bar{display:flex;justify-content:space-between;padding:8px 14px}
+.bar button,.tabs button,#aiBtn,#bgBtn{background:none;color:#fff;font-size:22px}
+.bar button{width:44px;height:44px}
+#stage{flex:1;min-height:0;position:relative;overflow:hidden;touch-action:none;background:repeating-conic-gradient(#666 0 25%,#999 0 50%) 0 0/16px 16px}
+#stage.blue{background:#1e6fd9}
+#work{position:absolute}
+#ring{display:none;position:absolute;border:2px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000;pointer-events:none}
+#stage #aiBtn,#stage #bgBtn{position:absolute;right:10px;width:44px;height:44px;border-radius:10px;background:#15161dcc;font-size:16px}
+#aiBtn{bottom:10px}#bgBtn{top:10px}
+.line{display:flex;align-items:center;gap:12px;padding:12px 20px 0;font-size:14px}
+.line span{width:48px}.line input{flex:1;accent-color:#1e90ff}.line b{width:30px;text-align:right}
+.tabs{display:flex;padding-top:12px}
+.tabs button{flex:1;font-size:13px}
+.tabs button.on{color:#1e90ff}
 </style>
 </head>
 <body>
@@ -49,7 +64,7 @@ button:active{opacity:.75}
   <div class="workspace"><div class="crop-box" id="cropBox"><img id="photo" alt="Photo"><div id="loading">Removing background…</div></div></div>
   <div class="bottom-buttons">
     <button onclick="mirrorPhoto()">Mirror</button>
-    <button onclick="openEdit()">Edit</button>
+    <button onclick="openCut()">Edit</button>
   </div>
 </div>
 <input type="file" id="fileInput" accept="image/*">
@@ -76,6 +91,13 @@ button:active{opacity:.75}
   </div>
 </div>
 
+<div class="app" id="cutPage">
+  <div class="bar"><button onclick="closeCut()">✕</button><button onclick="cutHelp()">?</button><button onclick="step(-1)">↶</button><button onclick="step(1)">↷</button><button onclick="restore(first)">⟳</button><button onclick="applyCut()">✓</button></div>
+  <div id="stage"><canvas id="work"></canvas><div id="ring"></div><button id="bgBtn" onclick="stage.classList.toggle('blue')">▦</button><button id="aiBtn" onclick="restore(auto)">AI</button></div>
+  <div class="line"><span>Size</span><input type="range" id="size" min="5" max="100" value="26" oninput="sizeV.textContent=value"><b id="sizeV">26</b></div>
+  <div class="line"><span>Offset</span><input type="range" id="offset" min="0" max="100" value="50" oninput="offsetV.textContent=value"><b id="offsetV">50</b></div>
+  <div class="tabs"><button onclick="pick('lasso',this)">➰<br>Lasso</button><button class="on" onclick="pick('erase',this)">⌫<br>Eraser</button><button onclick="pick('repair',this)">✎<br>Repair</button></div>
+</div>
 <script>
 const $ = id => document.getElementById(id);
 const homePage=$("homePage"), editPage=$("editPage"), cropBox=$("cropBox"), photo=$("photo"),
@@ -93,7 +115,7 @@ fileInput.addEventListener("change", function(){
   reader.readAsDataURL(file);
   this.value="";
 });
-let job=0, busy=false;
+let job=0, busy=false, original="", auto="";
 function setBusy(v){ busy=v; $("loading").style.display=v?"flex":"none"; }
 function startRemove(src){
   const id=++job, img=new Image();
@@ -103,6 +125,7 @@ function startRemove(src){
     c.getContext("2d").drawImage(img,0,0,c.width,c.height);
     const data=c.toDataURL("image/jpeg",.95);
     cropBox.classList.remove("cut");
+    original=auto=data;
     photo.src=data;
     if(window.Android){ setBusy(true); Android.removeBg(data,id); }
   };
@@ -112,6 +135,10 @@ function bgDone(id,png){
   if(id!==job) return;
   setBusy(false);
   if(!png){ alert("Background could not be removed."); return; }
+  auto=png;
+  setPhoto(png);
+}
+function setPhoto(png){
   const keep={scale,posX,posY,mirrored};
   photo.addEventListener("load",()=>{ ({scale,posX,posY,mirrored}=keep); updateImage(); },{once:true});
   cropBox.classList.add("cut");
@@ -206,6 +233,78 @@ function saveImage(){
   if(window.Android){ Android.saveImage(data); return; }
   const a=document.createElement("a");
   a.href=data; a.download="Photo-ID.jpg"; a.click();
+}
+
+/* manual cutout */
+const cutPage=$("cutPage"), stage=$("stage"), work=$("work"), ring=$("ring");
+const wx=work.getContext("2d"), fingers=new Map();
+let orig, first, history=[], at=0, mode="erase", view={s:1,x:0,y:0}, stroke=null, pinch=null;
+const load=src=>new Promise(ok=>{ const i=new Image(); i.onload=()=>ok(i); i.src=src; });
+const copy=src=>{ const c=document.createElement("canvas"); c.width=work.width; c.height=work.height; c.getContext("2d").drawImage(src,0,0,c.width,c.height); return c; };
+async function openCut(){
+  if(needImage()||busy) return;
+  const cur=await load(photo.src), o=await load(original);
+  work.width=cur.naturalWidth; work.height=cur.naturalHeight;
+  orig=copy(o); first=copy(cur); history=[first]; at=0;
+  paint(first);
+  homePage.style.display="none"; cutPage.style.display="flex";
+  const W=stage.clientWidth, H=stage.clientHeight, s=Math.min(W/work.width,H/work.height);
+  view={s,x:(W-work.width*s)/2,y:(H-work.height*s)/2}; show();
+}
+function show(){ Object.assign(work.style,{left:view.x+"px",top:view.y+"px",width:work.width*view.s+"px",height:work.height*view.s+"px"}); }
+function paint(c){ wx.globalCompositeOperation="source-over"; wx.clearRect(0,0,work.width,work.height); wx.drawImage(c,0,0); }
+function keepStep(){ history.length=at+1; history.push(copy(work)); if(history.length>12) history.shift(); at=history.length-1; }
+function step(d){ const n=at+d; if(history[n]){ at=n; paint(history[n]); } }
+async function restore(src){ paint(typeof src==="string"?copy(await load(src)):src); keepStep(); }
+function pick(m,b){ mode=m; document.querySelectorAll(".tabs button").forEach(x=>x.classList.toggle("on",x===b)); }
+function cutHelp(){ alert("Eraser: مٹائیں\nLasso: حصے کے گرد لائن کھینچ کر مٹائیں\nRepair: غلطی سے مٹا حصہ واپس لائیں\nدو انگلیوں سے زوم کریں"); }
+function point(e){
+  const r=stage.getBoundingClientRect(), x=e.clientX-r.left, y=e.clientY-r.top-Number($("offset").value);
+  const d=Number($("size").value);
+  Object.assign(ring.style,{display:"block",width:d+"px",height:d+"px",left:x-d/2+"px",top:y-d/2+"px"});
+  return {x:(x-view.x)/view.s, y:(y-view.y)/view.s};
+}
+function brush(){
+  wx.globalCompositeOperation=mode==="repair"?"source-over":"destination-out";
+  wx.strokeStyle=wx.fillStyle=mode==="repair"?wx.createPattern(orig,"no-repeat"):"#000";
+  wx.lineCap=wx.lineJoin="round"; wx.lineWidth=Number($("size").value)/view.s;
+}
+function line(a,b){ brush(); wx.beginPath(); wx.moveTo(a.x,a.y); wx.lineTo(b.x,b.y); wx.stroke(); }
+const two=()=>{ const [a,b]=[...fingers.values()]; return {d:Math.hypot(a.x-b.x,a.y-b.y)||1, x:(a.x+b.x)/2, y:(a.y+b.y)/2}; };
+stage.addEventListener("pointerdown",e=>{
+  if(e.target.tagName==="BUTTON") return;
+  stage.setPointerCapture(e.pointerId);
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(fingers.size===1){ stroke=[point(e)]; }
+  else{ if(stroke){ paint(history[at]); stroke=null; } ring.style.display="none"; if(fingers.size===2) pinch={...two(),...{v:{...view}}}; }
+});
+stage.addEventListener("pointermove",e=>{
+  if(!fingers.has(e.pointerId)) return;
+  fingers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(fingers.size===2){
+    const n=two(), r=stage.getBoundingClientRect(), k=n.d/pinch.d, v=pinch.v;
+    view={s:v.s*k, x:n.x-r.left-(pinch.x-r.left-v.x)*k, y:n.y-r.top-(pinch.y-r.top-v.y)*k}; show();
+  } else if(stroke){
+    const p=point(e), last=stroke[stroke.length-1];
+    stroke.push(p);
+    if(mode!=="lasso") line(last,p);
+    else{ wx.globalCompositeOperation="source-over"; wx.strokeStyle="#0f8"; wx.lineWidth=2/view.s; wx.beginPath(); wx.moveTo(last.x,last.y); wx.lineTo(p.x,p.y); wx.stroke(); }
+  }
+});
+["pointerup","pointercancel"].forEach(t=>stage.addEventListener(t,e=>{
+  if(!fingers.delete(e.pointerId)) return;
+  ring.style.display="none";
+  if(!stroke) return;
+  if(mode==="lasso"){ paint(history[at]); brush(); wx.beginPath(); stroke.forEach(p=>wx.lineTo(p.x,p.y)); wx.fill(); }
+  else if(stroke.length===1) line(stroke[0],stroke[0]);
+  stroke=null; keepStep();
+}));
+function closeCut(){ cutPage.style.display="none"; homePage.style.display="flex"; }
+function applyCut(){ setPhoto(work.toDataURL("image/png")); closeCut(); }
+function handleBack(){
+  if(cutPage.style.display==="flex"){ closeCut(); return true; }
+  if(editPage.style.display==="flex"){ goBack(); return true; }
+  return false;
 }
 </script>
 </body>
