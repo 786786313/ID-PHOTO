@@ -150,7 +150,7 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        web.evaluateJavascript("editPage.style.display==='flex' ? (goBack(), true) : false",
+        web.evaluateJavascript("handleBack()",
             handled -> { if (!"true".equals(handled)) finish(); });
     }
 }
