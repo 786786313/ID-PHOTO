@@ -1,0 +1,28 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.photoid.maker'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.photoid.maker'
+        minSdk 29
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+        ndk { abiFilters 'arm64-v8a', 'armeabi-v7a' }
+    }
+}
+
+dependencies {
+    implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.19.2'
+    implementation 'com.google.mlkit:segmentation-selfie:16.0.0-beta6'
+}
+
+// build کے وقت Real-ESRGAN model ڈاؤن لوڈ ہوتا ہے
+def model = file('src/main/assets/realesrgan.onnx')
+if (!model.exists() || model.length() != 4866420) {
+    model.parentFile.mkdirs()
+    new URL('https://huggingface.co/vlad-grig/realesr-general-x4v3-onnx/resolve/0e95d93e454cf6b5de9bdf5a1c9e7ec340d38231/onnx/model.onnx')
+        .withInputStream { input -> model.withOutputStream { it << input } }
+    if (model.length() != 4866420) throw new GradleException('Model download incomplete')
+}
